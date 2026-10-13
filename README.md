@@ -102,9 +102,7 @@ The current local demo deliberately uses transparent rules so reviewers can run 
 - reviewer approval workflow and GitHub PR creation
 - agent evaluation dataset: validity, traceability, duplication, risk recall, executable-test rate
 
-## Resume-ready description
-
-**AI Test-Case Generation Agent** — Built an AI-assisted quality engineering platform that correlates requirements, API contracts, code changes, regression coverage, and production defects to identify risk-based coverage gaps and generate traceable Playwright UI/API tests with human-review gates.
+**AI Test-Case Generation Agent** — AI-assisted quality engineering platform that correlates requirements, API contracts, code changes, regression coverage, and production defects to identify risk-based coverage gaps and generate traceable Playwright UI/API tests with human-review gates.
 
 ## Phase 2 — Agentic intelligence pipeline
 
