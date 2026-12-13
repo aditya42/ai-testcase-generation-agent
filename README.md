@@ -162,3 +162,26 @@ This produces `report.json`, `PR_REPORT.md`, and generated `*.spec.ts` files. Wi
 Phase 3 adds real Git diff ingestion, lightweight dependency-impact analysis, bounded sandbox validation/repair, an autonomous proposal-quality judge, and GitHub Actions/Checks artifacts. Generated tests remain proposals and require human review before merge.
 
 See `docs/PHASE3.md` and `.github/workflows/autonomous-test-agent.yml`.
+
+### Manual conversion and review
+
+Send a requirement artifact named case.manual.json with content set to the JSON string
+of the object below. A batch accepts up to 12 such artifacts. Manual mode bypasses
+the model and uses other artifacts as context. Use a unique source ID for each case.
+
+```json
+{"title":"Save changes","layer":"ui","priority":"P1","riskScore":60,
+ "riskReasons":["Data integrity"],"given":["An edited record"],
+ "when":["Save is selected"],"then":["Changes persist after refresh"]}
+```
+
+Both providers validate the same bounded scenario schema. Exact duplicates by layer
+and ordered steps retain source references and the highest risk. Only exact matches
+to the reviewed payment templates reuse executable actions. Other steps emit a skipped
+proposal that blocks quality approval. Review all mappings and assertions before merge.
+The autonomous validator parses JavaScript-compatible Playwright specs without executing
+them. Its result is syntax evidence only. Run approved tests against a disposable target
+before release. Model usage contains the prompt version, model and token counts when
+available. Provider fallback omits provider error text.
+
+Run npm ci, npm run build and npm test from the repository root.

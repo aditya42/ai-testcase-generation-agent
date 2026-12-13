@@ -1,4 +1,39 @@
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import type { Scenario } from '@testgen/core';
-export interface ExecutionResult {scenarioId:string; passed:boolean; attempts:number; command:string; output:string; repaired:boolean}
-export function validateGenerated(s:Scenario,maxRepairs=1):ExecutionResult{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'testgen-')); const file=path.join(dir,`${s.id}.spec.ts`); let code=s.generatedCode; let output=''; for(let a=0;a<=maxRepairs;a++){fs.writeFileSync(file,code); try{execFileSync(process.execPath,['--check',file],{encoding:'utf8',timeout:5000}); return {scenarioId:s.id,passed:true,attempts:a+1,command:'node --check',output:'syntax accepted',repaired:a>0};}catch(e){output=e instanceof Error?e.message:String(e); code=repair(code);}} return {scenarioId:s.id,passed:false,attempts:maxRepairs+1,command:'node --check',output,repaired:maxRepairs>0};}
-function repair(code:string){return code.replace(/```(?:typescript|ts)?/g,'').replace(/```/g,'').trim();}
+import { spawnSync } from "node:child_process";
+import type { Scenario } from "@testgen/core";
+export interface ExecutionResult {
+  scenarioId: string;
+  passed: boolean;
+  attempts: number;
+  command: string;
+  output: string;
+  repaired: boolean;
+}
+
+// Parse the exact emitted JavaScript-compatible spec. Never execute proposal text.
+export function validateGenerated(s: Scenario): ExecutionResult {
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "--check"],
+    {
+      input: s.generatedCode,
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 65536,
+      env: {},
+      killSignal: "SIGKILL",
+    },
+  );
+  const passed = result.status === 0 && !result.error;
+  return {
+    scenarioId: s.id,
+    passed,
+    attempts: 1,
+    command: "node --input-type=module --check",
+    output: passed
+      ? "syntax accepted"
+      : result.error
+        ? "validator unavailable"
+        : "syntax rejected",
+    repaired: false,
+  };
+}
