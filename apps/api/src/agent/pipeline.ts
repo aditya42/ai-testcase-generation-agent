@@ -1,7 +1,115 @@
-import crypto from 'node:crypto'; import type { AnalysisResult, Scenario, SourceArtifact } from '@testgen/core'; import { analyze as deterministic } from '../services/analyzer.js'; import { analyzeChanges } from '../services/changeAnalyzer.js'; import { retrieve } from '../services/retriever.js'; import { validateAll, validateScenario } from '../services/qualityGates.js'; import { codeFor, OpenAIReasoner } from '../providers/llm.js';
-export async function runAgent(artifacts:SourceArtifact[]):Promise<AnalysisResult>{
- const impact=analyzeChanges(artifacts); const query=[...impact.components,...impact.endpoints,...impact.symbols,...impact.riskSignals].join(' ')||artifacts.map(a=>a.name).join(' '); const evidence=retrieve(artifacts,query); let base=deterministic(artifacts); let provider='deterministic';
- if(process.env.OPENAI_API_KEY){try{const out=await new OpenAIReasoner().reason({artifacts,impact,evidence}); if(out){provider='openai'; const scenarios:Scenario[]=out.scenarios.map((s,i)=>{const partial={...s,confidence:Math.min(.98,.65+(evidence[0]?.relevance||0)*.3)}; const full:Scenario={...partial,id:`AI-${String(i+1).padStart(3,'0')}`,evidence:evidence.slice(0,4),generatedCode:codeFor(partial)}; full.validation=validateScenario(full,artifacts); return full;}); base={...base,coverageGaps:out.coverageGaps,scenarios,riskScore:Math.max(...scenarios.map(s=>s.riskScore))};}}catch(e){provider=`deterministic (LLM fallback: ${e instanceof Error?e.message:'provider error'})`;}}
- else base.scenarios=base.scenarios.map(s=>({...s,confidence:.72,validation:validateScenario(s,artifacts)}));
- const quality=validateAll(base.scenarios,artifacts); return {...base,runId:crypto.randomUUID(),summary:`${base.summary} Agent pipeline analyzed ${impact.files.length} changed/source file(s), retrieved ${evidence.length} evidence item(s), and ran ${quality.findings.length} quality finding(s).`,changedComponents:impact.components.length?impact.components:base.changedComponents,changeImpact:impact,retrieval:{query,evidence},quality,provider};
+import crypto from "node:crypto";
+import type { AnalysisResult, Scenario, SourceArtifact } from "@testgen/core";
+import { analyze } from "../services/analyzer.js";
+import { analyzeChanges } from "../services/changeAnalyzer.js";
+import { retrieve } from "../services/retriever.js";
+import { validateAll, validateScenario } from "../services/qualityGates.js";
+import { batch, codeFor, key } from "../services/proposals.js";
+import {
+  OpenAIReasoner,
+  type Reasoner,
+  type ReasoningOutput,
+} from "../providers/llm.js";
+
+export async function runAgent(
+  artifacts: SourceArtifact[],
+  reasoner?: Reasoner | null,
+): Promise<AnalysisResult> {
+  const impact = analyzeChanges(artifacts);
+  const query =
+    [
+      ...impact.components,
+      ...impact.endpoints,
+      ...impact.symbols,
+      ...impact.riskSignals,
+    ].join(" ") || artifacts.map((a) => a.name).join(" ");
+  const evidence = retrieve(artifacts, query);
+  const base = analyze(artifacts);
+  let provider = "deterministic";
+  let out: ReasoningOutput | null = null;
+  const manual = artifacts.filter(
+    (a) => a.type === "requirement" && a.name.endsWith(".manual.json"),
+  );
+  if (manual.length) {
+    provider = "manual";
+    out = batch.parse({
+      coverageGaps: [],
+      scenarios: manual.map((a) => JSON.parse(a.content)),
+    });
+  } else if (
+    reasoner ||
+    (reasoner === undefined && process.env.OPENAI_API_KEY)
+  ) {
+    try {
+      const client = reasoner ?? new OpenAIReasoner();
+      const result = await client.reason({ artifacts, impact, evidence });
+      if (result) {
+        out = {
+          ...batch.parse({
+            scenarios: result.scenarios,
+            coverageGaps: result.coverageGaps,
+          }),
+          usage: result.usage,
+        };
+        provider = client.name;
+      }
+    } catch {
+      provider = "deterministic (provider unavailable or invalid output)";
+    }
+  }
+  const candidates: Scenario[] = out
+    ? out.scenarios.map((plan, i) => ({
+        ...plan,
+        id: (manual.length ? "MAN-" : "AI-") + String(i + 1).padStart(3, "0"),
+        evidence: manual.length
+          ? [
+              {
+                sourceId: manual[i].id,
+                sourceType: manual[i].type,
+                excerpt: plan.title,
+              },
+            ]
+          : evidence.filter((e) => e.relevance).slice(0, 4),
+        generatedCode: codeFor(plan, base.scenarios),
+      }))
+    : base.scenarios.map((s) => ({
+        ...s,
+        confidence: 0.72,
+        generatedCode: s.id === "SCN-GEN-001" ? codeFor(s) : s.generatedCode,
+      }));
+  const unique = new Map<string, Scenario>();
+  for (const s of candidates) {
+    const previous = unique.get(key(s));
+    if (previous) {
+      previous.evidence.push(
+        ...s.evidence.filter(
+          (e) => !previous.evidence.some((p) => p.sourceId === e.sourceId),
+        ),
+      );
+      previous.riskScore = Math.max(previous.riskScore, s.riskScore);
+      if (s.priority < previous.priority) previous.priority = s.priority;
+    } else unique.set(key(s), s);
+  }
+  const scenarios = [...unique.values()];
+  for (const s of scenarios) s.validation = validateScenario(s, artifacts);
+  return {
+    ...base,
+    scenarios,
+    runId: crypto.randomUUID(),
+    riskScore: Math.max(...scenarios.map((s) => s.riskScore)),
+    coverageGaps: out?.coverageGaps ?? base.coverageGaps,
+    summary:
+      scenarios.length +
+      " unique proposals from " +
+      artifacts.length +
+      " artifacts.",
+    changedComponents: impact.components.length
+      ? impact.components
+      : base.changedComponents,
+    changeImpact: impact,
+    retrieval: { query, evidence },
+    quality: validateAll(scenarios, artifacts),
+    provider,
+    usage: out?.usage,
+  };
 }
